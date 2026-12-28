@@ -1,9 +1,12 @@
 import { initializeQueueWorker } from './queue';
-import { processTaskJob } from './processors/task.processor';
+import { processTaskJob, runAutomatedPiiPurge } from './processors/task.processor';
 import { startHealthServer } from './health';
+
+const DAILY_PII_PURGE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 let isShuttingDown = false;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+let piiPurgeTimer: ReturnType<typeof setInterval> | null = null;
 
 async function startWorker() {
   console.log('----------------------------------------------------');
@@ -36,6 +39,20 @@ async function startWorker() {
     }, 30000);
   }
 
+  // Automated daily 60-day PII purge trigger (orders & contact inquiries)
+  const triggerDailyPiiPurge = async () => {
+    if (isShuttingDown) return;
+    try {
+      await runAutomatedPiiPurge();
+    } catch (err) {
+      console.error(
+        `[Worker PII Purge] Error: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  };
+  void triggerDailyPiiPurge();
+  piiPurgeTimer = setInterval(triggerDailyPiiPurge, DAILY_PII_PURGE_INTERVAL_MS);
+
   // Graceful shutdown handling for Render container lifecycle
   const handleShutdown = async (signal: string) => {
     if (isShuttingDown) return;
@@ -44,6 +61,9 @@ async function startWorker() {
 
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer);
+    }
+    if (piiPurgeTimer) {
+      clearInterval(piiPurgeTimer);
     }
 
     if (healthServer) {
